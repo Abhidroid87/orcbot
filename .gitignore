@@ -1,0 +1,23 @@
+# General
+.DS_Store
+.env
+*.log
+
+# Backend
+backend/__pycache__/
+venv/
+.venv/
+__pycache__/
+history/
+*.pyc
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Browser Use specific
+browser_use_history/
+.browser_use/
+outputs/
+screenshots/
