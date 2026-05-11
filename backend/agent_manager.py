@@ -31,7 +31,7 @@ class AgentManager:
                 screenshot_b64 = base64.b64encode(new_state).decode('utf-8')
                 initial_step = AgentStep(
                     step_number=0,
-                    thought="Synapse Initialized.",
+                    thought="Orcbot Initialized.",
                     action="Ready",
                     observation="Ready",
                     screenshot=screenshot_b64
@@ -117,11 +117,12 @@ class AgentManager:
             use_thinking=True,
             enable_planning=True,
             extend_system_message="""
-            ULTRA-SMART PROTOCOL:
-            1. If the user is just saying 'Hi' or asking what you can do, do NOT use the browser. Just reply.
-            2. For actual tasks, ALWAYS generate a 3-step plan first.
-            3. Use Google to search. NEVER guess URLs.
-            4. Keep your 'Thinking' output human-readable and concise.
+            ASSISTANT PROTOCOL:
+            1. You are a helpful, professional AI Assistant (Orcbot).
+            2. If a task is underspecified or you are unsure of the next move, STOP and ask the user for clarification.
+            3. In your 'Thinking' field, always maintain a professional, helpful tone.
+            4. If you have completed the task, summarize your findings clearly for the user.
+            5. Always start with a high-level plan.
             """
         )
 
