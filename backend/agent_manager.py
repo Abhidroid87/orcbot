@@ -23,7 +23,12 @@ class AgentManager:
         try:
             if not self.browser:
                 self.browser = Browser()
-                self.browser_context = await self.browser.new_context()
+                # Try to create a context, if it fails, the browser might manage it differently
+                try:
+                    self.browser_context = await self.browser.new_context()
+                except AttributeError:
+                    self.browser_context = self.browser
+                
                 page = await self.browser_context.get_current_page()
                 await page.goto("https://www.google.com")
                 
@@ -31,7 +36,7 @@ class AgentManager:
                 screenshot_b64 = base64.b64encode(new_state).decode('utf-8')
                 initial_step = AgentStep(
                     step_number=0,
-                    thought="Orcbot Initialized.",
+                    thought="Orcbot Core Online. Abyssal systems active.",
                     action="Ready",
                     observation="Ready",
                     screenshot=screenshot_b64
@@ -47,53 +52,57 @@ class AgentManager:
             self.step_callback(step)
 
     def _clean_action_string(self, action_obj: Any) -> str:
-        """Translates ugly Pydantic strings into human-readable text."""
         s = str(action_obj)
         if 'navigate' in s.lower():
             url_match = re.search(r"url='([^']+)'", s)
             return f"Navigating to {url_match.group(1)}" if url_match else "Navigating..."
         if 'click' in s.lower():
-            return "Clicking on page element"
+            return "Clicking UI Element"
         if 'input' in s.lower() or 'type' in s.lower():
             text_match = re.search(r"text='([^']+)'", s)
-            return f"Typing: \"{text_match.group(1)}\"" if text_match else "Typing..."
+            return f"Inputting: \"{text_match.group(1)}\"" if text_match else "Inputting..."
         if 'search' in s.lower():
-            return "Searching the web"
+            return "Searching the Abyss"
         return "Thinking..."
 
     async def run_task(self, task_data: AgentTask):
         self.current_session_history = []
         
+        # INCREASED TIMEOUT for local models
+        timeout = 300.0 
+        
         if task_data.model_provider == 'gemini':
             llm = ChatGoogle(model=task_data.model_name, api_key=task_data.api_key)
         elif task_data.model_provider == 'ollama':
-            llm = ChatOllama(model=task_data.model_name, host="http://localhost:11434", timeout=300.0)
+            # Use 'host' instead of 'base_url' for compatibility
+            llm = ChatOllama(
+                model=task_data.model_name, 
+                host="http://localhost:11434", 
+                timeout=timeout
+            )
         else:
             raise ValueError(f"Unsupported provider")
 
         if not self.browser:
             await self.ensure_browser_active("default")
         
-        # PRE-PROCESSING: Check if it's just a chat query
+        # SMART WRAPPER: Force the agent to follow human logic
         chat_keywords = ['hi', 'hello', 'who are you', 'what can you do', 'how are you']
         is_chat_only = any(kw in task_data.task.lower() for kw in chat_keywords) and len(task_data.task.split()) < 10
 
         enhanced_task = task_data.task
         if is_chat_only:
-            enhanced_task = f"Respond directly to this query without using the browser: {task_data.task}"
+            enhanced_task = f"Answer this query directly without using the browser: {task_data.task}"
         else:
-            enhanced_task = f"1. Search Google for: {task_data.task}. 2. Navigate naturally like a human. 3. Summarize findings."
+            # ENFORCE GOOGLE SEARCH for discovery (prevents dumb guessing)
+            enhanced_task = f"1. Use Google to search for: {task_data.task}. 2. Open relevant links. 3. Finalize answer."
 
         async def on_step(state: Any, output: Any, step_number: int):
-            # Extract clean reasoning
             thought = output.thinking if hasattr(output, 'thinking') else ""
-            
-            # Clean up the "Gibberish" actions
             raw_actions = output.action if hasattr(output, 'action') else []
             clean_actions = [self._clean_action_string(a) for a in raw_actions]
-            action_str = " | ".join(clean_actions) if clean_actions else "Thinking..."
-
-            observation = output.evaluation_previous_goal if (hasattr(output, 'evaluation_previous_goal') and output.evaluation_previous_goal) else f"Viewing: {state.url}"
+            action_str = " | ".join(clean_actions) if clean_actions else "Analyzing state..."
+            observation = output.evaluation_previous_goal if (hasattr(output, 'evaluation_previous_goal') and output.evaluation_previous_goal) else f"URL: {state.url}"
             
             screenshot_b64 = None
             if hasattr(state, 'screenshot') and state.screenshot:
@@ -116,18 +125,20 @@ class AgentManager:
             register_new_step_callback=on_step,
             use_thinking=True,
             enable_planning=True,
+            # THE "ANTI-AMNESIA" SYSTEM PROMPT
             extend_system_message="""
-            ASSISTANT PROTOCOL:
-            1. You are a helpful, professional AI Assistant (Orcbot).
-            2. If a task is underspecified or you are unsure of the next move, STOP and ask the user for clarification.
-            3. In your 'Thinking' field, always maintain a professional, helpful tone.
-            4. If you have completed the task, summarize your findings clearly for the user.
-            5. Always start with a high-level plan.
+            ORCBOT OPERATIONAL PROTOCOL:
+            1. PERSISTENCE: At the start of every step, recap what you just did and what you still need to find. 
+            2. NO GUESSING: Never type a URL directly unless specifically told. Always use a search engine to discover links.
+            3. STAGNATION CHECK: If an action fails (e.g., page didn't change), do NOT repeat it. Try a different approach or scroll down.
+            4. ASSISTANT MODE: If the user is just chatting, do not open the browser.
+            5. ARCHIVE: If you find the answer, stop immediately and summarize it clearly.
             """
         )
 
         try:
-            result = await agent.run()
+            # Added long timeout for the entire run
+            result = await agent.run(max_steps=25)
             self.save_session_to_file(task_data.task)
             return result
         except Exception as e:
